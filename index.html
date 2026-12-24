@@ -6,10 +6,20 @@
     <title>NurAlQuran - Hifz, Hadith & Daily Companion</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         body { font-family: 'Plus Jakarta Sans', sans-serif; }
-        .arabic-text { font-family: 'Amiri', serif; direction: rtl; line-height: 2.2; }
+        .arabic-text {
+            font-family: 'Amiri Quran', 'Amiri', serif;
+            direction: rtl;
+            line-height: 2.55;
+            letter-spacing: 0.01em;
+        }
+        .mushaf-bismillah {
+            font-family: 'Amiri Quran', 'Amiri', serif;
+            direction: rtl;
+            line-height: 2.2;
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen pb-24">
@@ -178,7 +188,7 @@
                         </button>
                     </div>
                 </div>
-                <div id="live-recite-feedback" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-right arabic-text text-xl leading-loose min-h-[3.5rem] hidden"></div>
+                <div id="live-recite-feedback" class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-right arabic-text text-3xl sm:text-4xl leading-[2.4] min-h-[4.5rem] hidden"></div>
                 <div id="recitation-feedback" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 text-sm"></div>
             </div>
 
@@ -482,27 +492,38 @@
             const area = document.getElementById('quran-display-area');
             if (!activeSurahData) return;
 
-            area.innerHTML = activeSurahData.arabic.map((ayah, i) => {
+            const currentSurahNum = document.getElementById('surah-select')?.value;
+            const showBismillah = currentSurahNum !== '1' && currentSurahNum !== '9';
+
+            const bismillahHtml = showBismillah ? `
+                <div class="text-center pb-5 mb-4 border-b border-amber-200/70 bg-amber-50/40 rounded-2xl pt-4 px-2">
+                    <p class="mushaf-bismillah text-3xl sm:text-4xl text-slate-900 font-normal">بِسْمِ ٱللَّٰهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</p>
+                </div>
+            ` : '';
+
+            const versesHtml = activeSurahData.arabic.map((ayah, i) => {
                 const trans = activeSurahData.english[i]?.text || '';
                 const isHidden = quranMode === 'memorize';
                 return `
-                    <div class="pb-5 border-b border-slate-100 last:border-0">
-                        <div class="flex items-start justify-between gap-4">
-                            <span class="w-7 h-7 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold flex items-center justify-center shrink-0 mt-2">
+                    <div class="pb-6 border-b border-amber-100 last:border-0">
+                        <div class="flex items-start justify-between gap-3">
+                            <span class="w-8 h-8 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center justify-center shrink-0 mt-3">
                                 ${ayah.numberInSurah}
                             </span>
                             <div onclick="const c = this.querySelector('.verse-content'); const h = this.querySelector('.peek-hint'); c.classList.toggle('blur-md'); c.classList.toggle('select-none'); if(h) h.classList.toggle('hidden');"
-                                 class="flex-1 text-right cursor-pointer rounded-xl p-2 -m-2 hover:bg-slate-50 transition-colors">
+                                 class="flex-1 text-right cursor-pointer rounded-xl p-2 -m-2 hover:bg-amber-50/30 transition-colors">
                                 ${isHidden ? '<span class="peek-hint inline-block text-[10px] font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full mb-1">Tap to peek</span>' : ''}
                                 <div class="verse-content transition-all duration-300 ${isHidden ? 'blur-md select-none' : ''}">
-                                    <p class="arabic-text text-2xl sm:text-3xl text-slate-900 leading-loose">${ayah.text}</p>
-                                    <p class="text-xs sm:text-sm text-slate-500 mt-2 text-left leading-relaxed">${trans}</p>
+                                    <p class="arabic-text text-3xl sm:text-4xl text-slate-900">${ayah.text} <span class="text-amber-700 text-2xl sm:text-3xl mx-1">﴿${ayah.numberInSurah}﴾</span></p>
+                                    <p class="text-xs sm:text-sm text-slate-500 mt-3 text-left leading-relaxed font-sans">${trans}</p>
                                 </div>
                             </div>
                         </div>
                     </div>
                 `;
             }).join('');
+
+            area.innerHTML = `<div class="bg-[#FFFCF4] border border-amber-200/80 rounded-2xl p-4 sm:p-6 shadow-inner">${bismillahHtml}${versesHtml}</div>`;
         }
 
         function updateNeedleRotation(heading) {
@@ -531,6 +552,7 @@
         }
 
         // Live color-coded recitation feedback (green = right, red = wrong or hinted)
+        // Always displays the real Quranic Arabic WITH tashkeel/harakat and prevents repeating the same ayah twice.
         function updateLiveRecitationFeedback(spokenText) {
             const liveBox = document.getElementById('live-recite-feedback');
             if (!liveBox) return;
@@ -538,20 +560,42 @@
             if (!targetWords.length) return;
 
             const spokenNorm = normalizeArabic(spokenText).split(' ').filter(Boolean);
-            const htmlParts = [];
+            const matchedIndices = new Set();
+            let targetCursor = 0;
 
-            const displayCount = Math.max(spokenNorm.length, hintRevealCount);
+            // Advance sequentially through the real Quran words so repeating an ayah
+            // does NOT print duplicate words after you.
+            for (let s = 0; s < spokenNorm.length && targetCursor < targetWords.length; s++) {
+                const spokenWord = spokenNorm[s];
+                const expectedNorm = normalizeArabic(targetWords[targetCursor]);
+
+                if (spokenWord === expectedNorm) {
+                    matchedIndices.add(targetCursor);
+                    targetCursor++;
+                } else {
+                    // Check 1–2 words ahead in case the mic missed a short word
+                    let foundAhead = -1;
+                    for (let look = 1; look <= 2 && targetCursor + look < targetWords.length; look++) {
+                        if (normalizeArabic(targetWords[targetCursor + look]) === spokenWord) {
+                            foundAhead = targetCursor + look;
+                            break;
+                        }
+                    }
+                    if (foundAhead !== -1) {
+                        matchedIndices.add(foundAhead);
+                        targetCursor = foundAhead + 1;
+                    }
+                }
+            }
+
+            const htmlParts = [];
+            const displayCount = Math.max(targetCursor, hintRevealCount);
             for (let i = 0; i < displayCount && i < targetWords.length; i++) {
                 const targetOrig = targetWords[i];
-                const targetNorm = normalizeArabic(targetOrig);
-                const isHinted = i < hintRevealCount && i >= spokenNorm.length;
-
-                if (isHinted) {
-                    htmlParts.push(`<span class="text-rose-600 font-bold mx-1" title="Hinted word">${targetOrig}</span>`);
-                } else if (spokenNorm[i] === targetNorm) {
+                if (matchedIndices.has(i)) {
                     htmlParts.push(`<span class="text-emerald-700 font-bold mx-1">${targetOrig}</span>`);
-                } else {
-                    htmlParts.push(`<span class="text-rose-600 font-bold mx-1" title="Expected: ${targetOrig}">${spokenText.split(/\s+/)[i] || targetOrig}</span>`);
+                } else if (i < hintRevealCount) {
+                    htmlParts.push(`<span class="text-rose-600 font-bold mx-1" title="Hinted word">${targetOrig}</span>`);
                 }
             }
 
