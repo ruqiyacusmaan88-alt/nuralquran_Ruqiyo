@@ -325,7 +325,7 @@
         let activeSurahData = null;
         let isRecording = false;
         let recognition = null;
-        let currentQiblaAngle = 130; // Accurate default for central Germany (130° SE)
+        let currentQiblaAngle = 130;
         let compassActive = false;
         let sensorReceivedData = false;
         let smoothedHeading = null;
@@ -335,7 +335,6 @@
         let notificationsEnabled = false;
         let sentNotifKeys = {};
 
-        // Verified Authentic Hadiths (Arabic + English, Sahih al-Bukhari & Sahih Muslim)
         const authenticHadiths = [
             {
                 category: "Intentions",
@@ -438,7 +437,6 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
-        // Exact great-circle Qibla bearing formula (Kaaba: 21.4225° N, 39.8262° E)
         function calculateQiblaAngle(lat, lon) {
             const kaabaLat = 21.4225 * Math.PI / 180;
             const kaabaLon = 39.8262 * Math.PI / 180;
@@ -454,6 +452,13 @@
         function updateCompassDirectionLabel(deg) {
             const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
             return dirs[Math.round(deg / 45) % 8];
+        }
+
+        function updateNeedleRotation(heading) {
+            const needle = document.getElementById('qibla-needle');
+            if (!needle) return;
+            const relativeAngle = (currentQiblaAngle - heading + 360) % 360;
+            needle.style.transform = `rotate(${relativeAngle}deg)`;
         }
 
         async function loadSurah(num) {
@@ -505,12 +510,35 @@
 
             const versesHtml = activeSurahData.arabic.map((ayah, i) => {
                 const trans = activeSurahData.english[i]?.text || '';
-        // Normalize Arabic text by removing diacritics (tashkeel), alef wasla, dagger alef,
-        // and unifying alef/ya/hamza forms so phone speech-to-text matches Uthmani Quran script.
+                const isHidden = quranMode === 'memorize';
+                return `
+                    <div class="pb-5 border-b border-slate-100 last:border-0">
+                        <div class="flex items-start justify-between gap-4">
+                            <span class="w-8 h-8 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center justify-center shrink-0 mt-3">
+                                ${ayah.numberInSurah}
+                            </span>
+                            <div onclick="const c=this.querySelector('.verse-content'); const h=this.querySelector('.peek-hint'); c.classList.toggle('blur-md'); c.classList.toggle('select-none'); if(h) h.classList.toggle('hidden');"
+                                 class="flex-1 text-right cursor-pointer rounded-xl p-2 -m-2 hover:bg-amber-50/30 transition">
+                                ${isHidden ? `<span class="peek-hint inline-block text-[10px] font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full mb-1">Tap to peek</span>` : ''}
+                                <div class="verse-content transition-all duration-300 ${isHidden ? 'blur-md select-none' : ''}">
+                                    <p class="arabic-text text-3xl sm:text-4xl text-slate-900 leading-[2.4]">${ayah.text} <span class="text-amber-600 text-2xl">﴿${ayah.numberInSurah.toLocaleString('ar-EG')}﴾</span></p>
+                                    <p class="text-xs sm:text-sm text-slate-500 mt-2 text-left leading-relaxed font-sans">${trans}</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            area.innerHTML = bismillahHtml + versesHtml;
+        }
+
+        // Fixed Arabic normalizer: strips BOM (\uFEFF), all tashkeel/harakat, dagger alef,
+        // and converts Uthmani Alef Wasla (ٱ) to standard Alef (ا) so microphone text matches perfectly.
         function normalizeArabic(str) {
             return (str || '')
-                .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
-                .replace(/[إأآٱا]/g, 'ا')
+                .replace(/[\uFEFF\u200B-\u200F\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+                .replace(/[إأآٱ]/g, 'ا')
                 .replace(/[ؤ]/g, 'و')
                 .replace(/[ئى]/g, 'ي')
                 .replace(/ة/g, 'ه')
@@ -519,17 +547,13 @@
                 .trim();
         }
 
-        // Compare a spoken Arabic word against a Uthmani Quran word flexibly
-        // (handles missing long vowels like مالك/ملك or الرحمن/الرحمان from speech-to-text)
         function arabicWordsMatch(spoken, target) {
             if (!spoken || !target) return false;
             if (spoken === target) return true;
-            // Remove leading 'و' or 'ا' differences / silent alef in common Quranic words
-            const stripLongVowels = w => w.replace(/ا/g, '');
-            if (stripLongVowels(spoken) === stripLongVowels(target) && stripLongVowels(target).length >= 2) {
+            const stripAlef = w => w.replace(/ا/g, '');
+            if (stripAlef(spoken) === stripAlef(target) && stripAlef(target).length >= 2) {
                 return true;
             }
-            // Allow 1-character difference for words 4+ letters long
             if (Math.abs(spoken.length - target.length) <= 1 && Math.max(spoken.length, target.length) >= 4) {
                 let diff = 0;
                 const minLen = Math.min(spoken.length, target.length);
@@ -547,7 +571,6 @@
             return fullText.split(/\s+/).filter(Boolean);
         }
 
-        // Helper that returns all matched target word indices for the current spoken text
         function getMatchedIndices(spokenText, targetWords) {
             const spokenNorm = normalizeArabic(spokenText).split(' ').filter(Boolean);
             const matchedIndices = new Set();
@@ -561,7 +584,6 @@
                     matchedIndices.add(targetCursor);
                     targetCursor++;
                 } else {
-                    // Look up to 5 words ahead so the checker never gets stuck on one misheard word
                     let foundAhead = -1;
                     for (let look = 1; look <= 5 && targetCursor + look < targetWords.length; look++) {
                         if (arabicWordsMatch(spokenWord, normalizeArabic(targetWords[targetCursor + look]))) {
@@ -578,8 +600,6 @@
             return { matchedIndices, targetCursor, spokenCount: spokenNorm.length };
         }
 
-        // Live color-coded recitation feedback (green = right, red = wrong or hinted)
-        // Always displays the real Quranic Arabic WITH tashkeel/harakat and prevents repeating the same ayah twice.
         function updateLiveRecitationFeedback(spokenText) {
             const liveBox = document.getElementById('live-recite-feedback');
             if (!liveBox) return;
@@ -610,14 +630,13 @@
         function revealNextHintWord() {
             const targetWords = getSurahWords();
             if (!targetWords.length) return;
-            const currentSpoken = normalizeArabic(document.getElementById('recitation-input').value).split(' ').filter(Boolean).length;
-            hintRevealCount = Math.max(hintRevealCount, currentSpoken) + 1;
+            const { targetCursor } = getMatchedIndices(document.getElementById('recitation-input').value, targetWords);
+            hintRevealCount = Math.max(hintRevealCount, targetCursor) + 1;
             if (hintRevealCount > targetWords.length) hintRevealCount = targetWords.length;
             updateLiveRecitationFeedback(document.getElementById('recitation-input').value);
             showToast(`Hint revealed in red: ${targetWords[hintRevealCount - 1]}`);
         }
 
-        // Improved Voice Recognition (Continuous + Live Arabic Word Coloring)
         function toggleSpeechRecognition() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             const statusEl = document.getElementById('mic-status');
@@ -701,7 +720,6 @@
             box.innerHTML = `<p class="font-semibold text-emerald-700">${correct} of ${Math.max(spokenCount, correct)} word(s) matched accurately.</p><p class="text-xs text-slate-500 mt-1">Green words are correct; red words were revealed via Hint.</p>`;
         }
 
-        // Browser Notifications for Prayer Times, Friday (Jumu'ah) & Daily Hadith
         function enableNotifications() {
             const statusEl = document.getElementById('notif-status');
             const labelEl = document.getElementById('notif-label');
@@ -745,7 +763,6 @@
                 }
             });
 
-            // Friday (Jumu'ah) reminder at 11:30 AM
             const friKey = `${dateKey}-jumuah`;
             if (now.getDay() === 5 && currentHM === '11:30' && !sentNotifKeys[friKey]) {
                 sentNotifKeys[friKey] = true;
@@ -766,7 +783,6 @@
 
             sensorReceivedData = true;
 
-            // Smooth the compass heading so the needle doesn't jitter or spin wildly
             if (smoothedHeading === null) {
                 smoothedHeading = rawHeading;
             } else {
@@ -776,7 +792,6 @@
 
             updateNeedleRotation(smoothedHeading);
 
-            // Calculate shortest turn difference to the Qibla (-180 to +180)
             const diff = ((currentQiblaAngle - smoothedHeading + 540) % 360) - 180;
             const absDiff = Math.abs(Math.round(diff));
             const turnGuide = document.getElementById('qibla-turn-guide');
@@ -878,12 +893,10 @@
             lucide.createIcons();
             loadSurah(1);
 
-            // Render featured Hadith on Home
             const todayHadith = authenticHadiths[new Date().getDate() % authenticHadiths.length];
             document.getElementById('home-hadith-text').innerHTML = `<span class="block arabic-text text-xl text-slate-900 mb-2">${todayHadith.arabic}</span><span>"${todayHadith.text}"</span>`;
             document.getElementById('home-hadith-ref').textContent = `— ${todayHadith.ref}`;
 
-            // Render full Authentic Hadiths list (Arabic + English)
             document.getElementById('hadiths-list').innerHTML = authenticHadiths.map(h => `
                 <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-2">
                     <span class="inline-block text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">${h.category}</span>
@@ -893,7 +906,6 @@
                 </div>
             `).join('');
 
-            // Render 12 Islamic Months
             document.getElementById('months-grid').innerHTML = islamicMonths.map((m, idx) => `
                 <div class="p-3 rounded-xl border ${m.highlight ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-100'}">
                     <p class="font-bold text-sm text-slate-900">${idx + 1}. ${m.name}</p>
@@ -901,7 +913,6 @@
                 </div>
             `).join('');
 
-            // Render Habits
             document.getElementById('habits-list').innerHTML = defaultHabits.map(h => `
                 <label class="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-100 cursor-pointer">
                     <input type="checkbox" class="w-4 h-4 accent-emerald-600">
@@ -909,7 +920,6 @@
                 </label>
             `).join('');
 
-            // Fetch Prayer Times & Hijri Date (defaults to Bebra/central Germany area if no GPS yet)
             fetch('https://api.aladhan.com/v1/timingsByCity?city=Bebra&country=Germany&method=2')
                 .then(r => r.json())
                 .then(d => {
